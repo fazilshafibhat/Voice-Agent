@@ -42,6 +42,31 @@ function getRecognitionCtor(): RecognitionCtor | undefined {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition;
 }
 
+/** A tenth of a second of silence, used to unlock audio during a tap. */
+function silentWavUrl() {
+  const samples = 800; // 0.1 s at 8 kHz, 8-bit mono
+  const buffer = new ArrayBuffer(44 + samples);
+  const view = new DataView(buffer);
+  const text = (offset: number, value: string) => {
+    for (let i = 0; i < value.length; i++) view.setUint8(offset + i, value.charCodeAt(i));
+  };
+  text(0, "RIFF");
+  view.setUint32(4, 36 + samples, true);
+  text(8, "WAVE");
+  text(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, 8000, true); // sample rate
+  view.setUint32(28, 8000, true); // byte rate
+  view.setUint16(32, 1, true); // block align
+  view.setUint16(34, 8, true); // bits per sample
+  text(36, "data");
+  view.setUint32(40, samples, true);
+  new Uint8Array(buffer, 44).fill(128); // 8-bit silence
+  return URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
+}
+
 export function isSpeechSupported() {
   return typeof window !== "undefined" && Boolean(getRecognitionCtor());
 }
@@ -68,6 +93,8 @@ export class VoiceAgent {
   // Speech is fetched in parallel but played in the order the sentences arrived.
   private queue: Promise<Blob | null>[] = [];
   private current: { audio: HTMLAudioElement; done: () => void } | null = null;
+  // One reusable element, unlocked by a tap so phones allow later playback.
+  private player: HTMLAudioElement | null = null;
   private abort: AbortController | null = null;
 
   private recognition: Recognition | null = null;
@@ -78,6 +105,7 @@ export class VoiceAgent {
   constructor(private events: Events) {}
 
   async start() {
+    this.unlockAudio();
     if (this.active || this.starting) return;
     this.events.onError(null);
 
@@ -195,6 +223,7 @@ export class VoiceAgent {
 
   /** Sends one user turn (spoken or typed) and speaks the reply. */
   async send(rawText: string) {
+    this.unlockAudio();
     const text = rawText.trim();
     if (!text) return;
 
@@ -299,10 +328,32 @@ export class VoiceAgent {
     }
   }
 
+  /**
+   * Phones only let a page play sound that starts from a tap, and each reply's
+   * audio arrives after the tap is over. So one audio element is started (with
+   * a moment of silence) during the tap, and every clip reuses it. Call this
+   * synchronously from a click or submit handler.
+   */
+  unlockAudio() {
+    if (this.player) return;
+    const player = new Audio();
+    player.preload = "auto";
+    player.src = silentWavUrl();
+    player.play().catch((err) => {
+      // Not inside a gesture: forget it so the next tap tries again. An
+      // AbortError only means a real clip replaced the silence, which is fine.
+      if (err instanceof DOMException && err.name === "NotAllowedError" && this.player === player) {
+        this.player = null;
+      }
+    });
+    this.player = player;
+  }
+
   private play(blob: Blob) {
     return new Promise<void>((resolve) => {
+      const audio = this.player ?? new Audio();
+      this.player = audio;
       const url = URL.createObjectURL(blob);
-      const audio = new Audio(url);
       const done = () => {
         audio.onended = null;
         audio.onerror = null;
@@ -313,7 +364,14 @@ export class VoiceAgent {
       this.current = { audio, done };
       audio.onended = done;
       audio.onerror = done;
-      audio.play().catch(done);
+      audio.src = url;
+      audio.play().catch((err) => {
+        if (err instanceof DOMException && err.name === "NotAllowedError") {
+          this.player = null;
+          this.events.onError("Your browser blocked the sound. Tap the orb or send button again to allow it.");
+        }
+        done();
+      });
     });
   }
 
