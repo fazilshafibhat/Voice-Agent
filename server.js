@@ -1,5 +1,4 @@
 const http = require('node:http');
-const fs = require('node:fs');
 const path = require('node:path');
 const { Readable } = require('node:stream');
 
@@ -10,7 +9,7 @@ try {
 }
 
 const API_KEY = process.env.OPENAI_API_KEY;
-const PORT = Number(process.env.PORT) || 3000;
+const PORT = Number(process.env.PORT) || 8081;
 
 if (!API_KEY) {
   console.error('Missing OPENAI_API_KEY. Copy .env.example to .env and set it.');
@@ -19,13 +18,6 @@ if (!API_KEY) {
 
 const LLM_MODEL = 'gpt-5.6-luna';
 const TTS_MODEL = 'gpt-4o-mini-tts';
-
-// Only these files are served, so .env and server code are never exposed.
-const STATIC_FILES = {
-  '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
-  '/index.html': { file: 'index.html', type: 'text/html; charset=utf-8' },
-  '/script.js': { file: 'script.js', type: 'text/javascript; charset=utf-8' },
-};
 
 function openai(endpoint, body) {
   return fetch(`https://api.openai.com/v1/${endpoint}`, {
@@ -101,13 +93,6 @@ const server = http.createServer(async (req, res) => {
     const route = routes[`${req.method} ${url.pathname}`];
     if (route) return await route(req, res);
 
-    const asset = req.method === 'GET' && STATIC_FILES[url.pathname];
-    if (asset) {
-      const content = await fs.promises.readFile(path.join(__dirname, asset.file));
-      res.writeHead(200, { 'Content-Type': asset.type });
-      return res.end(content);
-    }
-
     res.writeHead(404, { 'Content-Type': 'text/plain' });
     res.end('Not found');
   } catch (err) {
@@ -120,5 +105,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`Voice agent running at http://localhost:${PORT}`);
+  console.log(`Voice agent API on http://localhost:${PORT} (UI: run the client, then open http://localhost:3000)`);
 });
