@@ -1,5 +1,5 @@
-import { VoiceAgentApp } from "@/components/voice-agent-app";
+import { Home as HomeScreen } from "@/components/home";
 
 export default function Home() {
-  return <VoiceAgentApp />;
+  return <HomeScreen />;
 }

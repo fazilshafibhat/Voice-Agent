@@ -1,4 +1,4 @@
-import { fetchSpeech, streamReply } from "@/lib/api";
+import { AccessDeniedError, fetchSpeech, streamReply } from "@/lib/api";
 
 export type AgentStatus = "idle" | "starting" | "listening" | "thinking" | "speaking";
 
@@ -15,6 +15,7 @@ type Events = {
   onMessages: (messages: Message[]) => void;
   onInterim: (text: string) => void;
   onError: (message: string | null) => void;
+  onAccessDenied: () => void;
 };
 
 const BARGE_IN = {
@@ -221,6 +222,12 @@ export class VoiceAgent {
       if (session === this.session) this.updateMessage(messageId, { state: "done" });
     } catch (err) {
       if (session !== this.session || controller.signal.aborted) return;
+      if (err instanceof AccessDeniedError) {
+        this.updateMessage(messageId, { state: "error", text: "Enter the access code to continue." });
+        this.stop();
+        this.events.onAccessDenied();
+        return;
+      }
       const message = err instanceof Error ? err.message : String(err);
       this.updateMessage(messageId, { state: "error", text: "Something went wrong." });
       this.events.onError(message);

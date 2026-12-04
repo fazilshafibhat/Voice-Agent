@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import { RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ModeToggle } from "@/components/ui/mode-toggle";
@@ -19,8 +19,13 @@ const STATUS_LABEL: Record<AgentStatus, string> = {
   speaking: "Speaking",
 };
 
-export function VoiceAgentApp() {
-  const { agent, status, active, messages, interim, error } = useVoiceAgent();
+export function VoiceAgentApp({ onAccessDenied }: { onAccessDenied: () => void }) {
+  const { agent, status, active, messages, interim, error, accessDenied } = useVoiceAgent();
+
+  // The server refused the stored access code: ask for it again.
+  useEffect(() => {
+    if (accessDenied > 0) onAccessDenied();
+  }, [accessDenied, onAccessDenied]);
   const getLevel = useCallback(() => agent.level, [agent]);
   const toggle = () => (active ? agent.stop() : void agent.start());
   const empty = messages.length === 0 && !interim;

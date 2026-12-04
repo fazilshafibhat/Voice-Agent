@@ -1,3 +1,41 @@
+const ACCESS_CODE_KEY = "voice-agent-access-code";
+
+export function getAccessCode() {
+  try {
+    return localStorage.getItem(ACCESS_CODE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function setAccessCode(code: string) {
+  try {
+    if (code) localStorage.setItem(ACCESS_CODE_KEY, code);
+    else localStorage.removeItem(ACCESS_CODE_KEY);
+  } catch {
+    // Storage unavailable (private mode): the code lasts until reload.
+  }
+}
+
+/** Thrown when the server wants an access code and the stored one is missing or wrong. */
+export class AccessDeniedError extends Error {
+  constructor() {
+    super("Access code required");
+    this.name = "AccessDeniedError";
+  }
+}
+
+/** Asks the server whether a code is needed, and whether `code` is right. */
+export async function checkAccess(code = getAccessCode()) {
+  const response = await fetch("/api/access", { headers: { "x-access-code": code } });
+  if (!response.ok) throw new Error(`Access check failed (${response.status})`);
+  return (await response.json()) as { required: boolean; ok: boolean };
+}
+
+function headers() {
+  return { "Content-Type": "application/json", "x-access-code": getAccessCode() };
+}
+
 export type ReplyEvent =
   | { type: "text"; text: string }
   | { type: "sentence"; sentence: string };
@@ -26,11 +64,12 @@ export async function* streamReply(
 ): AsyncGenerator<ReplyEvent> {
   const response = await fetch("/api/llm-stream", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: headers(),
     body: JSON.stringify({ text: userText }),
     signal,
   });
 
+  if (response.status === 401) throw new AccessDeniedError();
   if (!response.ok || !response.body) {
     throw new Error(`LLM request failed (${response.status}): ${await response.text()}`);
   }
@@ -81,10 +120,11 @@ export async function* streamReply(
 export async function fetchSpeech(text: string, signal?: AbortSignal): Promise<Blob> {
   const response = await fetch("/api/speak", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: headers(),
     body: JSON.stringify({ text }),
     signal,
   });
+  if (response.status === 401) throw new AccessDeniedError();
   if (!response.ok) {
     throw new Error(`TTS failed (${response.status}): ${await response.text()}`);
   }
